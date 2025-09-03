@@ -1,0 +1,115 @@
+clc; clear; close all;
+
+%% --- Parameters ---
+mu   = 1;           % viscosity
+dpdx = -1;          % pressure gradient
+h    = 1;           % channel height
+tol  = 1e-6;        % error tolerance
+N    = 4;           % initial number of elements
+
+%% --- Analytical Solution ---
+y_ref   = linspace(0, h, 1000)';   % reference grid
+u_exact = @(y) (dpdx / (2 * mu)) * (h * y - y.^2);
+u_ref   = u_exact(y_ref);
+
+%% --- Track FEM Errors ---
+fem_errors = [];
+N_list     = [];
+
+fprintf('%10s %20s\n', 'N', 'FEM Max Error');
+
+while true
+    % FEM solution
+    y     = linspace(0, h, N + 1)';
+    u_fem = fem_solver(N, y, mu, dpdx);
+
+    % Interpolate FEM onto reference grid for error evaluation
+    u_fem_i = interp1(y, u_fem, y_ref);
+    err_fem = max(abs(u_fem_i - u_ref));
+
+    % Store results
+    fprintf('%10d %20.2e\n', N, err_fem);
+    N_list(end+1)     = N;
+    fem_errors(end+1) = err_fem;
+
+    % Convergence check
+    if err_fem < tol
+        results.N          = N;
+        results.y_nodes    = y;
+        results.u_fem      = u_fem;
+        results.err_history= fem_errors;
+        results.N_history  = N_list;
+        break;
+    end
+
+    % Refine mesh
+    N = N * 2;
+end
+
+%% --- Visualization ---
+plot_solution(y_ref, u_ref, results);
+plot_convergence(results);
+
+%% --- FEM Solver Function ---
+function u = fem_solver(N, y, mu, dpdx)
+    % Number of nodes
+    n = N + 1;
+    K = zeros(n); 
+    F = zeros(n,1);
+
+    % Element loop
+    for e = 1:N
+        i  = [e, e+1];
+        y1 = y(e); y2 = y(e+1); h_e = y2 - y1;
+
+        % Local stiffness & load
+        ke = (mu / h_e) * [1 -1; -1 1];
+        fe = (dpdx * h_e / 2) * [1; 1];
+
+        % Assembly
+        K(i,i) = K(i,i) + ke;
+        F(i)   = F(i)   + fe;
+    end
+
+    % Apply Dirichlet BCs (u=0 at walls)
+    u = zeros(n,1); 
+    F = F - K*u;
+    free = 2:n-1;
+
+    % Solve reduced system
+    u(free) = K(free,free) \ F(free);
+end
+
+%% --- Plot FEM vs Analytical ---
+function plot_solution(y_ref, u_ref, results)
+    figure;
+    set(groot, 'defaultAxesTickLabelInterpreter','latex');
+    set(groot, 'defaultLegendInterpreter','latex');
+    set(groot, 'defaultTextInterpreter','latex');
+    set(groot, 'defaultAxesFontSize', 14);
+
+    plot(u_ref, y_ref, 'k-', 'LineWidth', 2); hold on;
+    plot(interp1(results.y_nodes, results.u_fem, y_ref), y_ref, ...
+         'ro--', 'LineWidth', 1.5);
+    xlabel('$u(y)$'); ylabel('$y$');
+    title(sprintf('FEM vs Analytical: $N = %d$', results.N));
+    legend({'Analytical', 'FEM'}, 'Location', 'best');
+    grid on;
+end
+
+%% --- Plot Convergence Curve ---
+function plot_convergence(results)
+    figure;
+    loglog(results.N_history, results.err_history, 'ro-', ...
+           'LineWidth', 2, 'MarkerFaceColor', 'r');
+    xlabel('$N$ (Number of Elements)');
+    ylabel('$\max \left|u_{\mathrm{FEM}} - u_{\mathrm{exact}} \right|$');
+    title('FEM Convergence for Poiseuille Flow');
+    grid on;
+
+    % Optional: estimate convergence rate
+    if numel(results.err_history) > 1
+        p = polyfit(log(results.N_history), log(results.err_history), 1);
+        fprintf('Estimated convergence rate ≈ %.2f\n', -p(1));
+    end
+end
